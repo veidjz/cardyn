@@ -388,7 +388,7 @@ dependencies = [
 
 [[package]]
 name = "cardyn"
-version = "0.1.0"
+version = "0.1.0-alpha.3"
 dependencies = [
  "core-foundation",
  "io-kit-sys",
