@@ -7,7 +7,7 @@
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{App, AppHandle, Manager};
+use tauri::{App, AppHandle, Emitter, Manager};
 
 /// Stable id of the menu-bar tray, shared so [`update_title`] can retrieve the
 /// tray (`app.tray_by_id(TRAY_ID)`) to refresh its title each tick.
@@ -21,13 +21,20 @@ const TITLE_PLACEHOLDER: &str = "CPU -- RAM --";
 ///
 /// Must run on the main thread (it is called from `setup`). The tray carries an
 /// icon (mandatory on macOS or the item may not appear), the placeholder title
-/// and a two-item menu. Left click shows the window; the menu opens on right
+/// and a three-item menu. Left click shows the window; the menu opens on right
 /// click. The built [`TrayIcon`](tauri::tray::TrayIcon) is owned by the app and
 /// later reached by [`TRAY_ID`].
 pub fn build(app: &App) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show Cardyn", true, None::<&str>)?;
+    let check_updates = MenuItem::with_id(
+        app,
+        "check-updates",
+        "Check for Updates…",
+        true,
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &quit])?;
+    let menu = Menu::with_items(app, &[&show, &check_updates, &quit])?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .title(TITLE_PLACEHOLDER)
@@ -37,6 +44,12 @@ pub fn build(app: &App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show_main_window(app),
+            // Show and focus the window, then ask the frontend to run the
+            // check so the in-app banner drives the whole update flow.
+            "check-updates" => {
+                show_main_window(app);
+                let _ = app.emit("updater://check", ());
+            }
             "quit" => app.exit(0),
             _ => {}
         })

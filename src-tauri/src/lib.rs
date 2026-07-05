@@ -65,6 +65,9 @@ pub fn run() {
         // Registered after single-instance so the app can check for and verify
         // signed updates from the release endpoint.
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+        // Registered after the updater so the frontend can relaunch the app to
+        // apply a downloaded update.
+        builder = builder.plugin(tauri_plugin_process::init());
     }
 
     builder
