@@ -6,6 +6,7 @@
   import Ring from '$lib/components/Ring.svelte'
   import Sparkline from '$lib/components/Sparkline.svelte'
   import Detail from '$lib/components/Detail.svelte'
+  import UpdateBanner from '$lib/components/UpdateBanner.svelte'
   import type { MetricKey } from '$lib/types'
 
   let route = $state<'main' | { detail: MetricKey }>('main')
@@ -123,6 +124,7 @@
 </script>
 
 <main class="app">
+  <UpdateBanner />
   {#if route === 'main'}
     <div class="grid" bind:this={gridEl}>
       <!-- CPU -->
