@@ -75,10 +75,6 @@
     display: block;
   }
 
-  .arc {
-    transition: stroke-dasharray 0.3s ease;
-  }
-
   .label {
     position: absolute;
     font-weight: 600;

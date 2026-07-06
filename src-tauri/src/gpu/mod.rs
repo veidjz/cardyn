@@ -13,7 +13,7 @@ pub mod macos;
 /// A single GPU reading. Each field is `None` when the underlying metric is
 /// unavailable on this machine / OS. Serialized to camelCase JSON for the
 /// frontend (`utilization`/`memUsed`/`vramTotal`).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GpuSample {
     /// GPU utilization, 0..=100 percent.
