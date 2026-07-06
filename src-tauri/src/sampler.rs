@@ -23,7 +23,7 @@ use sysinfo::{
 };
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::gpu::GpuProvider;
+use crate::gpu::{GpuProvider, GpuSample};
 use crate::metrics::{
     series_value, top_by_cpu, top_by_mem, HistoryMetric, MetricsSnapshot, ProcRow,
 };
@@ -32,6 +32,10 @@ use crate::metrics::{
 /// enumeration is the expensive sample (risk #5); the top-N lists are cached
 /// between refreshes. Gauges (CPU/mem/disk/net/GPU) still refresh every tick.
 const PROCESS_REFRESH_INTERVAL: u64 = 3;
+
+/// Query the GPU every Nth tick; the IOKit read is expensive and util% at this
+/// cadence is fine for a glance monitor. Cached between queries.
+const GPU_REFRESH_INTERVAL: u64 = 2;
 
 /// Samples CPU utilization and frequency from a long-lived `sysinfo::System`.
 pub struct Sampler {
@@ -77,6 +81,8 @@ pub struct Sampler {
     last_top_by_cpu: Vec<ProcRow>,
     /// Cached top-5 by memory, likewise.
     last_top_by_mem: Vec<ProcRow>,
+    /// Cached GPU sample, reused on ticks that skip the expensive IOKit query.
+    last_gpu: GpuSample,
 }
 
 impl Sampler {
@@ -136,6 +142,9 @@ impl Sampler {
             tick_count: 0,
             last_top_by_cpu: Vec::new(),
             last_top_by_mem: Vec::new(),
+            // All-`None` GpuSample: the safe "GPU N/A" state until the first
+            // refresh tick populates it.
+            last_gpu: GpuSample::default(),
         }
     }
 
@@ -197,9 +206,17 @@ impl Sampler {
         self.prev_net_tx = now_net_tx;
         self.prev_ts_ms = snapshot_ts_ms;
 
-        // GPU: every field is `Option`, so a failed read degrades to "GPU N/A"
-        // rather than panicking the loop (invariant 13).
-        let gpu = self.gpu.sample();
+        // GPU: the IOKit read (service match + full property-dictionary copy) is
+        // the largest active cost in the main process, so query it only every
+        // GPU_REFRESH_INTERVAL ticks and reuse the cached sample otherwise. The
+        // gate reads `self.tick_count` before it is incremented below, so tick 0
+        // queries fresh (mirrors the process gate). Every field is `Option`, so a
+        // failed read degrades to "GPU N/A" rather than panicking the loop
+        // (invariant 13).
+        if is_refresh_tick(self.tick_count, GPU_REFRESH_INTERVAL) {
+            self.last_gpu = self.gpu.sample();
+        }
+        let gpu = self.last_gpu.clone();
 
         // PROCESSES: re-enumerate only every PROCESS_REFRESH_INTERVAL ticks -
         // process enumeration is the expensive path (risk #5), so the top-N lists
@@ -209,7 +226,7 @@ impl Sampler {
         // entries), build one row per process normalizing the summed-across-cores
         // CPU reading to 0..=100 (ADR-013), then cache the top 5 by CPU and by
         // memory in the backend (invariant 3). The full list never ships.
-        if should_refresh_processes(self.tick_count, PROCESS_REFRESH_INTERVAL) {
+        if is_refresh_tick(self.tick_count, PROCESS_REFRESH_INTERVAL) {
             self.system.refresh_processes_specifics(
                 ProcessesToUpdate::All,
                 true,
@@ -254,6 +271,21 @@ impl Sampler {
             ts_ms: snapshot_ts_ms,
         }
     }
+
+    /// Minimal tick for the tray-only state (no window open): refresh only CPU and
+    /// memory and return the three scalars the menu-bar title needs. Skips the
+    /// expensive disk/network/GPU/process work, does not emit, and does not advance
+    /// the disk/net rate baselines or `tick_count` (full mode owns those). Returns
+    /// (cpu_total, mem_used, mem_total).
+    pub fn tick_tray(&mut self) -> (f32, u64, u64) {
+        self.system.refresh_cpu_specifics(self.cpu_refresh);
+        self.system.refresh_memory_specifics(self.mem_refresh);
+        (
+            self.system.global_cpu_usage(),
+            self.system.used_memory(),
+            self.system.total_memory(),
+        )
+    }
 }
 
 impl Default for Sampler {
@@ -264,7 +296,7 @@ impl Default for Sampler {
 
 /// Spawn the background sampler thread that drives the live metrics feed.
 ///
-/// The thread owns a [`Sampler`], samples at ~1 Hz, stores the latest snapshot
+/// The thread owns a [`Sampler`], samples at ~0.5 Hz (every 2 s), stores the latest snapshot
 /// and pushes every history series into the shared ring buffers (both behind the
 /// managed [`AppState`](crate::AppState) mutexes), then emits a `metrics` event each
 /// tick. Nothing here may panic: mutex poisoning and emit errors are tolerated
@@ -276,31 +308,56 @@ pub fn spawn(app: AppHandle) {
         // tick is a meaningful delta rather than the sysinfo zero sample.
         std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
         loop {
-            let snapshot = sampler.tick();
-            // `State` is fetched per lock rather than bound to a shared local:
-            // the `if let` scrutinee temporary borrows it, and inlining keeps the
-            // guard and its `State` dropping together (edition 2021 drop order).
-            // Lock once, then push every series whose datum is present this tick
-            // (absent GPU reads buffer no point).
-            if let Ok(mut histories) = app.state::<crate::AppState>().histories.lock() {
-                for m in HistoryMetric::ALL {
-                    if let Some(v) = series_value(m, &snapshot) {
-                        histories.buffer_mut(m).push(snapshot.ts_ms, v);
+            // Adaptive sampling: with a window open, do the full sample + emit at
+            // 2 s. With no window (tray-only, T6.5a destroys the window on close),
+            // nobody is watching the charts - refresh only the two scalars the
+            // menu-bar title needs, skip the expensive disk/net/GPU/process work
+            // and the emit, and slow the cadence to 3 s. `get_webview_window` is a
+            // cheap thread-safe registry lookup.
+            if app.get_webview_window("main").is_some() {
+                let snapshot = sampler.tick();
+                // `State` is fetched per lock rather than bound to a shared local:
+                // the `if let` scrutinee temporary borrows it, and inlining keeps
+                // the guard and its `State` dropping together (edition 2021 drop
+                // order). Lock once, then push every series whose datum is present
+                // this tick (absent GPU reads buffer no point).
+                if let Ok(mut histories) = app.state::<crate::AppState>().histories.lock() {
+                    for m in HistoryMetric::ALL {
+                        if let Some(v) = series_value(m, &snapshot) {
+                            histories.buffer_mut(m).push(snapshot.ts_ms, v);
+                        }
                     }
                 }
+                if let Ok(mut last) = app.state::<crate::AppState>().last.lock() {
+                    *last = Some(snapshot.clone());
+                }
+                // Refresh the menu-bar title before `emit` moves the snapshot.
+                crate::tray::update_title(
+                    &app,
+                    snapshot.cpu_total,
+                    snapshot.mem_used,
+                    snapshot.mem_total,
+                );
+                let _ = app.emit("metrics", snapshot);
+                std::thread::sleep(Duration::from_secs(2));
+            } else {
+                let (cpu, mem_used, mem_total) = sampler.tick_tray();
+                // Keep only the CPU and Memory series continuous so their charts
+                // have no gap on reopen; disk/net/gpu/process series legitimately
+                // gap while closed. `Mem` stores `mem_used` bytes (series_value).
+                let ts = now_ms();
+                if let Ok(mut histories) = app.state::<crate::AppState>().histories.lock() {
+                    histories
+                        .buffer_mut(HistoryMetric::Cpu)
+                        .push(ts, cpu as f64);
+                    histories
+                        .buffer_mut(HistoryMetric::Mem)
+                        .push(ts, mem_used as f64);
+                }
+                crate::tray::update_title(&app, cpu, mem_used, mem_total);
+                // No emit: no frontend is listening while the window is destroyed.
+                std::thread::sleep(Duration::from_secs(3));
             }
-            if let Ok(mut last) = app.state::<crate::AppState>().last.lock() {
-                *last = Some(snapshot.clone());
-            }
-            // Refresh the menu-bar title before `emit` moves the snapshot.
-            crate::tray::update_title(
-                &app,
-                snapshot.cpu_total,
-                snapshot.mem_used,
-                snapshot.mem_total,
-            );
-            let _ = app.emit("metrics", snapshot);
-            std::thread::sleep(Duration::from_secs(1));
         }
     });
 }
@@ -437,9 +494,10 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Whether this tick should re-enumerate processes. `interval == 0` means
-/// "every tick"; otherwise re-enumerate when `tick_count` is a multiple of it.
-fn should_refresh_processes(tick_count: u64, interval: u64) -> bool {
+/// Whether this tick is a refresh tick for a throttled sample (processes, GPU).
+/// `interval == 0` means "every tick"; otherwise it is a refresh tick when
+/// `tick_count` is a multiple of it. Tick 0 always refreshes.
+fn is_refresh_tick(tick_count: u64, interval: u64) -> bool {
     interval == 0 || tick_count.is_multiple_of(interval)
 }
 
@@ -612,27 +670,27 @@ mod tests {
     }
 
     #[test]
-    fn should_refresh_processes_first_tick_refreshes() {
+    fn is_refresh_tick_first_tick_refreshes() {
         // Tick 0 is a multiple of any interval, so the caches start populated.
-        assert!(should_refresh_processes(0, 3));
+        assert!(is_refresh_tick(0, 3));
     }
 
     #[test]
-    fn should_refresh_processes_skips_between_intervals() {
-        assert!(!should_refresh_processes(1, 3));
-        assert!(!should_refresh_processes(2, 3));
+    fn is_refresh_tick_skips_between_intervals() {
+        assert!(!is_refresh_tick(1, 3));
+        assert!(!is_refresh_tick(2, 3));
     }
 
     #[test]
-    fn should_refresh_processes_refreshes_on_multiple() {
-        assert!(should_refresh_processes(3, 3));
-        assert!(should_refresh_processes(6, 3));
+    fn is_refresh_tick_refreshes_on_multiple() {
+        assert!(is_refresh_tick(3, 3));
+        assert!(is_refresh_tick(6, 3));
     }
 
     #[test]
-    fn should_refresh_processes_interval_zero_is_every_tick() {
-        assert!(should_refresh_processes(0, 0));
-        assert!(should_refresh_processes(1, 0));
-        assert!(should_refresh_processes(7, 0));
+    fn is_refresh_tick_interval_zero_is_every_tick() {
+        assert!(is_refresh_tick(0, 0));
+        assert!(is_refresh_tick(1, 0));
+        assert!(is_refresh_tick(7, 0));
     }
 }

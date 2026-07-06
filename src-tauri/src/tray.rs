@@ -77,12 +77,31 @@ pub fn build(app: &App) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Show and focus the `main` window, tolerating its absence without panicking
-/// (a later task may close it to the tray, leaving no window to show).
-fn show_main_window(app: &AppHandle) {
+/// Ensure the `main` window is visible, recreating it if it was destroyed.
+///
+/// Closing the window destroys its webview (freeing the WKWebView helper
+/// processes) while the app stays alive as a tray app. When a window still
+/// exists this shows, unminimizes and focuses it; otherwise it rebuilds one with
+/// the same config as `tauri.conf.json`'s `app.windows[0]`. History lives in the
+/// backend ring buffers, so the fresh UI backfills via `get_history` on mount.
+pub fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
+        let _ = window.unminimize();
         let _ = window.set_focus();
+    } else {
+        let _ = tauri::WebviewWindowBuilder::new(
+            app,
+            "main",
+            tauri::WebviewUrl::App("index.html".into()),
+        )
+        .title("Cardyn")
+        .inner_size(778.0, 550.0)
+        .min_inner_size(540.0, 440.0)
+        .center()
+        .resizable(true)
+        .decorations(true)
+        .build();
     }
 }
 
