@@ -55,12 +55,9 @@ pub fn run() {
     #[cfg(desktop)]
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            // The window may be hidden behind a future close-to-tray; show it
-            // before focusing, and tolerate a missing window without panicking.
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            // A second launch reuses the running app: show the window, recreating
+            // it if a prior close destroyed it, then focus it.
+            tray::show_main_window(app);
         }));
         // Registered after single-instance so the app can check for and verify
         // signed updates from the release endpoint.
@@ -71,18 +68,6 @@ pub fn run() {
     }
 
     builder
-        // Close-to-tray: the red close button hides the main window instead of
-        // quitting, keeping the sampler and tray alive. The app quits only via
-        // the tray "Quit" item or macOS Cmd+Q, neither of which is a window
-        // CloseRequested. Scoped to "main" so future windows are unaffected.
-        .on_window_event(|window, event| {
-            if window.label() == "main" {
-                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
-            }
-        })
         .setup(|app| {
             app.manage(AppState::default());
             // Built on the main thread here; a later task reaches it by id from
@@ -94,17 +79,22 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![get_history])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app_handle, event| {
-            // Clicking the macOS Dock icon of a running app fires a reopen event;
-            // show and focus the main window so it returns after close-to-tray hid
-            // it. Tolerate a missing window without panicking. Showing an already
-            // visible window is a harmless no-op, so there is no need to branch on
-            // has_visible_windows.
-            if let tauri::RunEvent::Reopen { .. } = event {
-                if let Some(window) = app_handle.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
+        .run(|app_handle, event| match event {
+            // Closing the last window destroys its webview but must not quit the
+            // app: it keeps running in the menu-bar tray. Tauri fires this with
+            // `code == None` when every window has closed and with `code == Some`
+            // when exit is requested programmatically (tray "Quit" via
+            // `app.exit(0)`, `restart`). Prevent the exit only in the None case so
+            // Quit and Cmd+Q still terminate the process.
+            tauri::RunEvent::ExitRequested { code, api, .. } => {
+                if code.is_none() {
+                    api.prevent_exit();
                 }
             }
+            // Clicking the macOS Dock icon of a running app fires a reopen event;
+            // show and focus the main window, recreating it if a prior close
+            // destroyed it.
+            tauri::RunEvent::Reopen { .. } => tray::show_main_window(app_handle),
+            _ => {}
         });
 }
