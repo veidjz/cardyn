@@ -271,6 +271,21 @@ impl Sampler {
             ts_ms: snapshot_ts_ms,
         }
     }
+
+    /// Minimal tick for the tray-only state (no window open): refresh only CPU and
+    /// memory and return the three scalars the menu-bar title needs. Skips the
+    /// expensive disk/network/GPU/process work, does not emit, and does not advance
+    /// the disk/net rate baselines or `tick_count` (full mode owns those). Returns
+    /// (cpu_total, mem_used, mem_total).
+    pub fn tick_tray(&mut self) -> (f32, u64, u64) {
+        self.system.refresh_cpu_specifics(self.cpu_refresh);
+        self.system.refresh_memory_specifics(self.mem_refresh);
+        (
+            self.system.global_cpu_usage(),
+            self.system.used_memory(),
+            self.system.total_memory(),
+        )
+    }
 }
 
 impl Default for Sampler {
@@ -293,31 +308,56 @@ pub fn spawn(app: AppHandle) {
         // tick is a meaningful delta rather than the sysinfo zero sample.
         std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
         loop {
-            let snapshot = sampler.tick();
-            // `State` is fetched per lock rather than bound to a shared local:
-            // the `if let` scrutinee temporary borrows it, and inlining keeps the
-            // guard and its `State` dropping together (edition 2021 drop order).
-            // Lock once, then push every series whose datum is present this tick
-            // (absent GPU reads buffer no point).
-            if let Ok(mut histories) = app.state::<crate::AppState>().histories.lock() {
-                for m in HistoryMetric::ALL {
-                    if let Some(v) = series_value(m, &snapshot) {
-                        histories.buffer_mut(m).push(snapshot.ts_ms, v);
+            // Adaptive sampling: with a window open, do the full sample + emit at
+            // 2 s. With no window (tray-only, T6.5a destroys the window on close),
+            // nobody is watching the charts - refresh only the two scalars the
+            // menu-bar title needs, skip the expensive disk/net/GPU/process work
+            // and the emit, and slow the cadence to 3 s. `get_webview_window` is a
+            // cheap thread-safe registry lookup.
+            if app.get_webview_window("main").is_some() {
+                let snapshot = sampler.tick();
+                // `State` is fetched per lock rather than bound to a shared local:
+                // the `if let` scrutinee temporary borrows it, and inlining keeps
+                // the guard and its `State` dropping together (edition 2021 drop
+                // order). Lock once, then push every series whose datum is present
+                // this tick (absent GPU reads buffer no point).
+                if let Ok(mut histories) = app.state::<crate::AppState>().histories.lock() {
+                    for m in HistoryMetric::ALL {
+                        if let Some(v) = series_value(m, &snapshot) {
+                            histories.buffer_mut(m).push(snapshot.ts_ms, v);
+                        }
                     }
                 }
+                if let Ok(mut last) = app.state::<crate::AppState>().last.lock() {
+                    *last = Some(snapshot.clone());
+                }
+                // Refresh the menu-bar title before `emit` moves the snapshot.
+                crate::tray::update_title(
+                    &app,
+                    snapshot.cpu_total,
+                    snapshot.mem_used,
+                    snapshot.mem_total,
+                );
+                let _ = app.emit("metrics", snapshot);
+                std::thread::sleep(Duration::from_secs(2));
+            } else {
+                let (cpu, mem_used, mem_total) = sampler.tick_tray();
+                // Keep only the CPU and Memory series continuous so their charts
+                // have no gap on reopen; disk/net/gpu/process series legitimately
+                // gap while closed. `Mem` stores `mem_used` bytes (series_value).
+                let ts = now_ms();
+                if let Ok(mut histories) = app.state::<crate::AppState>().histories.lock() {
+                    histories
+                        .buffer_mut(HistoryMetric::Cpu)
+                        .push(ts, cpu as f64);
+                    histories
+                        .buffer_mut(HistoryMetric::Mem)
+                        .push(ts, mem_used as f64);
+                }
+                crate::tray::update_title(&app, cpu, mem_used, mem_total);
+                // No emit: no frontend is listening while the window is destroyed.
+                std::thread::sleep(Duration::from_secs(3));
             }
-            if let Ok(mut last) = app.state::<crate::AppState>().last.lock() {
-                *last = Some(snapshot.clone());
-            }
-            // Refresh the menu-bar title before `emit` moves the snapshot.
-            crate::tray::update_title(
-                &app,
-                snapshot.cpu_total,
-                snapshot.mem_used,
-                snapshot.mem_total,
-            );
-            let _ = app.emit("metrics", snapshot);
-            std::thread::sleep(Duration::from_secs(2));
         }
     });
 }
