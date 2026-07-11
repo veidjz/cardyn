@@ -178,12 +178,6 @@ impl Sampler {
             .iter()
             .map(|cpu| cpu.cpu_usage())
             .collect();
-        let per_core_freqs: Vec<u64> = self
-            .system
-            .cpus()
-            .iter()
-            .map(|cpu| cpu.frequency())
-            .collect();
 
         // SPACE: system volume mounted at `/`. Missing `/` -> 0/0 sentinel.
         let root = Path::new("/");
@@ -269,7 +263,7 @@ impl Sampler {
         MetricsSnapshot {
             cpu_total,
             cpu_per_core,
-            cpu_freq_mhz: max_freq_mhz(&per_core_freqs),
+            cpu_freq_mhz: max_freq_mhz(self.system.cpus().iter().map(|cpu| cpu.frequency())),
             mem_used: self.system.used_memory(),
             mem_total: self.system.total_memory(),
             mem_available: self.system.available_memory(),
@@ -382,10 +376,12 @@ pub fn spawn(app: AppHandle) {
     });
 }
 
-/// Highest per-core frequency in MHz, or `None` when the slice is empty or every
-/// core reports `0` (i.e. the platform did not supply a frequency).
-fn max_freq_mhz(per_core: &[u64]) -> Option<u64> {
-    per_core.iter().copied().max().filter(|&m| m > 0)
+/// Highest per-core frequency in MHz, or `None` when the iterator yields nothing
+/// or every core reports `0` (i.e. the platform did not supply a frequency).
+/// Takes the frequencies as an iterator so the caller need not materialize a
+/// throwaway `Vec` just to reduce it to a single max.
+fn max_freq_mhz(per_core: impl IntoIterator<Item = u64>) -> Option<u64> {
+    per_core.into_iter().max().filter(|&m| m > 0)
 }
 
 /// Sum of cumulative `(read, written)` bytes across all listed disks, deduped by
@@ -540,22 +536,22 @@ mod tests {
 
     #[test]
     fn max_freq_typical() {
-        assert_eq!(max_freq_mhz(&[800, 4800, 2000]), Some(4800));
+        assert_eq!(max_freq_mhz([800, 4800, 2000]), Some(4800));
     }
 
     #[test]
     fn max_freq_empty_is_none() {
-        assert_eq!(max_freq_mhz(&[]), None);
+        assert_eq!(max_freq_mhz(std::iter::empty::<u64>()), None);
     }
 
     #[test]
     fn max_freq_all_zero_is_none() {
-        assert_eq!(max_freq_mhz(&[0, 0]), None);
+        assert_eq!(max_freq_mhz([0, 0]), None);
     }
 
     #[test]
     fn max_freq_mixed_with_zero() {
-        assert_eq!(max_freq_mhz(&[0, 3000]), Some(3000));
+        assert_eq!(max_freq_mhz([0, 3000]), Some(3000));
     }
 
     #[test]
