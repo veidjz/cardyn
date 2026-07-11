@@ -89,20 +89,21 @@ pub struct MetricsSnapshot {
 
 /// Return the `n` rows with the highest `cpu_pct`, highest first. Pure.
 pub fn top_by_cpu(rows: &[ProcRow], n: usize) -> Vec<ProcRow> {
-    let mut sorted = rows.to_vec();
+    // Sort references and clone only the `n` survivors, so the deep clone (heap
+    // `name` String) never touches the rows that get truncated away.
+    let mut refs: Vec<&ProcRow> = rows.iter().collect();
     // `total_cmp` gives a total order over f32 (NaN-safe), so a tie or a stray
     // NaN reading sorts deterministically instead of panicking.
-    sorted.sort_by(|a, b| b.cpu_pct.total_cmp(&a.cpu_pct));
-    sorted.truncate(n);
-    sorted
+    refs.sort_by(|a, b| b.cpu_pct.total_cmp(&a.cpu_pct));
+    refs.into_iter().take(n).cloned().collect()
 }
 
 /// Return the `n` rows with the highest `mem_bytes`, highest first. Pure.
 pub fn top_by_mem(rows: &[ProcRow], n: usize) -> Vec<ProcRow> {
-    let mut sorted = rows.to_vec();
-    sorted.sort_by_key(|r| std::cmp::Reverse(r.mem_bytes));
-    sorted.truncate(n);
-    sorted
+    // Sort references and clone only the `n` survivors (see `top_by_cpu`).
+    let mut refs: Vec<&ProcRow> = rows.iter().collect();
+    refs.sort_by_key(|r| std::cmp::Reverse(r.mem_bytes));
+    refs.into_iter().take(n).cloned().collect()
 }
 
 /// A history snapshot of one metric series, in the uPlot-friendly parallel
