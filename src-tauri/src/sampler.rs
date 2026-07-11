@@ -460,6 +460,15 @@ fn is_physical_interface(name: &str) -> bool {
         .any(|prefix| name.starts_with(prefix))
 }
 
+/// Saturating sum of the `(rx, tx)` cumulative byte counters over a set of
+/// interface rows. Extracted so the physical-only and all-interface fallback
+/// paths in [`sum_physical_net`] share one copy of the fold. Pure.
+fn sum_net<'a>(ifaces: impl Iterator<Item = &'a (String, u64, u64)>) -> (u64, u64) {
+    ifaces.fold((0u64, 0u64), |(rx, tx), (_, r, t)| {
+        (rx.saturating_add(*r), tx.saturating_add(*t))
+    })
+}
+
 /// Sum (rx, tx) cumulative byte counters over physical interfaces; if NO
 /// interface is classified physical, fall back to summing all of them so the
 /// total is never stuck at 0 on a host whose NICs the heuristic misses.
@@ -471,13 +480,9 @@ fn sum_physical_net(ifaces: &[(String, u64, u64)]) -> (u64, u64) {
     // Fallback (invariant 9 / risk #13): if the heuristic excluded every
     // interface, sum all of them rather than report a stuck zero.
     if physical.is_empty() {
-        return ifaces.iter().fold((0u64, 0u64), |(rx, tx), (_, r, t)| {
-            (rx.saturating_add(*r), tx.saturating_add(*t))
-        });
+        return sum_net(ifaces.iter());
     }
-    physical.iter().fold((0u64, 0u64), |(rx, tx), (_, r, t)| {
-        (rx.saturating_add(*r), tx.saturating_add(*t))
-    })
+    sum_net(physical.into_iter())
 }
 
 /// Normalize a sysinfo process CPU reading (0..100*ncores, summed across cores)
