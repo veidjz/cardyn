@@ -319,11 +319,11 @@ impl Default for Sampler {
 
 /// Spawn the background sampler thread that drives the live metrics feed.
 ///
-/// The thread owns a [`Sampler`], samples at ~0.5 Hz (every 2 s), stores the latest snapshot
-/// and pushes every history series into the shared ring buffers (both behind the
-/// managed [`AppState`](crate::AppState) mutexes), then emits a `metrics` event each
-/// tick. Nothing here may panic: mutex poisoning and emit errors are tolerated
-/// so a transient failure never tears down the loop.
+/// The thread owns a [`Sampler`], samples at ~0.5 Hz (every 2 s) and pushes every
+/// history series into the shared ring buffers (behind the managed
+/// [`AppState`](crate::AppState) mutex), then emits a `metrics` event each tick.
+/// Nothing here may panic: mutex poisoning and emit errors are tolerated so a
+/// transient failure never tears down the loop.
 pub fn spawn(app: AppHandle) {
     std::thread::spawn(move || {
         let mut sampler = Sampler::new();
@@ -350,9 +350,6 @@ pub fn spawn(app: AppHandle) {
                             histories.buffer_mut(m).push(snapshot.ts_ms, v);
                         }
                     }
-                }
-                if let Ok(mut last) = app.state::<crate::AppState>().last.lock() {
-                    *last = Some(snapshot.clone());
                 }
                 // Refresh the menu-bar title before `emit` moves the snapshot.
                 crate::tray::update_title(

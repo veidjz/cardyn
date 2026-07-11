@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use tauri::Manager;
 
-use crate::metrics::{Histories, MetricsSnapshot};
+use crate::metrics::Histories;
 
 pub mod gpu;
 pub mod metrics;
@@ -11,19 +11,16 @@ mod tray;
 
 /// Shared application state behind the Tauri managed-state registry.
 ///
-/// Both fields are guarded by a `Mutex` so the sampler thread and any IPC
-/// command can read or update them concurrently. `last` holds the most recent
-/// snapshot (`None` until the first tick); `histories` holds one bounded ring
-/// buffer per metric series, feeding the live history window.
+/// `histories` is guarded by a `Mutex` so the sampler thread and any IPC command
+/// can read or update it concurrently. It holds one bounded ring buffer per
+/// metric series, feeding the live history window.
 pub struct AppState {
-    pub last: Mutex<Option<MetricsSnapshot>>,
     pub histories: Mutex<Histories>,
 }
 
 impl Default for AppState {
     fn default() -> Self {
         Self {
-            last: Mutex::new(None),
             histories: Mutex::new(Histories::default()),
         }
     }
