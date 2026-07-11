@@ -83,6 +83,13 @@ pub struct Sampler {
     last_top_by_mem: Vec<ProcRow>,
     /// Cached GPU sample, reused on ticks that skip the expensive IOKit query.
     last_gpu: GpuSample,
+    /// True when the previous sample was a tray-only [`tick_tray`](Self::tick_tray),
+    /// which froze the cumulative-counter baselines (`prev_disk_*`, `prev_net_*`,
+    /// `prev_ts_ms`) while the window was closed. The next full [`tick`](Self::tick)
+    /// re-seeds those baselines and reports 0 bps for the disk/net rates that one
+    /// tick, so the gap is not charted as an average-over-gap spike (CPU/mem stay
+    /// continuous). Cleared by `tick`.
+    prev_was_tray: bool,
 }
 
 impl Sampler {
@@ -145,6 +152,8 @@ impl Sampler {
             // All-`None` GpuSample: the safe "GPU N/A" state until the first
             // refresh tick populates it.
             last_gpu: GpuSample::default(),
+            // No tray gap yet: the first tick uses the construction-seeded baselines.
+            prev_was_tray: false,
         }
     }
 
@@ -196,15 +205,23 @@ impl Sampler {
         let (now_net_rx, now_net_tx) = net_io_totals(&self.networks);
         let snapshot_ts_ms = now_ms();
         let dt_secs = (snapshot_ts_ms.saturating_sub(self.prev_ts_ms)) as f64 / 1000.0;
-        let disk_read_bps = bytes_per_sec(self.prev_disk_read, now_read, dt_secs);
-        let disk_write_bps = bytes_per_sec(self.prev_disk_write, now_write, dt_secs);
-        let net_rx_bps = bytes_per_sec(self.prev_net_rx, now_net_rx, dt_secs);
-        let net_tx_bps = bytes_per_sec(self.prev_net_tx, now_net_tx, dt_secs);
+        // `reseed` is true on the first full tick after a tray-only gap: the
+        // baselines were frozen while the window was closed, so diffing them over
+        // `dt` would report the byte delta averaged across the whole closed interval
+        // - a phantom spike that never happened. `io_rate` reports 0 for that one
+        // tick (CPU/mem stay continuous the same way); the baseline re-seed below
+        // then resumes real rates on the next tick.
+        let reseed = self.prev_was_tray;
+        let disk_read_bps = io_rate(reseed, self.prev_disk_read, now_read, dt_secs);
+        let disk_write_bps = io_rate(reseed, self.prev_disk_write, now_write, dt_secs);
+        let net_rx_bps = io_rate(reseed, self.prev_net_rx, now_net_rx, dt_secs);
+        let net_tx_bps = io_rate(reseed, self.prev_net_tx, now_net_tx, dt_secs);
         self.prev_disk_read = now_read;
         self.prev_disk_write = now_write;
         self.prev_net_rx = now_net_rx;
         self.prev_net_tx = now_net_tx;
         self.prev_ts_ms = snapshot_ts_ms;
+        self.prev_was_tray = false;
 
         // GPU: the IOKit read (service match + full property-dictionary copy) is
         // the largest active cost in the main process, so query it only every
@@ -275,11 +292,17 @@ impl Sampler {
     /// Minimal tick for the tray-only state (no window open): refresh only CPU and
     /// memory and return the three scalars the menu-bar title needs. Skips the
     /// expensive disk/network/GPU/process work, does not emit, and does not advance
-    /// the disk/net rate baselines or `tick_count` (full mode owns those). Returns
+    /// the disk/net rate baselines or `tick_count` (full mode owns those). Flags the
+    /// gap via `prev_was_tray` so the next full [`tick`](Self::tick) re-seeds those
+    /// frozen baselines instead of charting an average-over-gap spike. Returns
     /// (cpu_total, mem_used, mem_total).
     pub fn tick_tray(&mut self) -> (f32, u64, u64) {
         self.system.refresh_cpu_specifics(self.cpu_refresh);
         self.system.refresh_memory_specifics(self.mem_refresh);
+        // The rate baselines are now stale (frozen for this closed interval); mark
+        // the gap so the next full tick re-seeds them rather than dividing the
+        // cumulative delta by the whole closed duration.
+        self.prev_was_tray = true;
         (
             self.system.global_cpu_usage(),
             self.system.used_memory(),
@@ -485,6 +508,19 @@ fn bytes_per_sec(prev: u64, now: u64, dt_secs: f64) -> u64 {
     ((now - prev) as f64 / dt_secs) as u64
 }
 
+/// Bytes/second to report for one cumulative-counter series on a full tick.
+/// `reseed` is true on the first full tick after a tray-only gap, where the
+/// baseline is stale (frozen while the window was closed) and diffing it would
+/// chart the byte delta averaged over the whole closed interval; that tick reports
+/// 0 and the caller re-seeds the baseline. Otherwise defers to [`bytes_per_sec`].
+/// Pure.
+fn io_rate(reseed: bool, prev: u64, now: u64, dt_secs: f64) -> u64 {
+    if reseed {
+        return 0;
+    }
+    bytes_per_sec(prev, now, dt_secs)
+}
+
 /// Current time in epoch milliseconds. Returns `0` if the system clock is before
 /// the UNIX epoch instead of panicking.
 fn now_ms() -> u64 {
@@ -569,6 +605,23 @@ mod tests {
     #[test]
     fn bytes_per_sec_no_change_returns_zero() {
         assert_eq!(bytes_per_sec(4_096, 4_096, 1.0), 0);
+    }
+
+    #[test]
+    fn io_rate_reseed_reports_zero() {
+        // First full tick after a tray gap: even a huge delta over a huge `dt`
+        // reports 0 rather than the average-over-gap spike.
+        assert_eq!(io_rate(true, 1_000_000, 500_000_000, 600.0), 0);
+    }
+
+    #[test]
+    fn io_rate_normal_defers_to_bytes_per_sec() {
+        // Steady state: identical to bytes_per_sec (2 MiB over 2 s -> 1 MiB/s).
+        assert_eq!(
+            io_rate(false, 1_000_000, 3_097_152, 2.0),
+            bytes_per_sec(1_000_000, 3_097_152, 2.0)
+        );
+        assert_eq!(io_rate(false, 1_000_000, 3_097_152, 2.0), 1_048_576);
     }
 
     fn named(rows: &[(&str, u64, u64)]) -> Vec<(String, u64, u64)> {
