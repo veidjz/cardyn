@@ -6,6 +6,7 @@ import {
   sparklinePoints,
   chartSeries,
   alignSeries,
+  combineSeries,
   isPercentMetric,
   tipPlacement,
   timeTicks,
@@ -76,6 +77,22 @@ describe('alignSeries', () => {
 
   it('collapses to empty columns when one column is empty', () => {
     expect(alignSeries([[1, 2], []])).toEqual([[], []])
+  })
+})
+
+describe('combineSeries', () => {
+  it('sums equal-length series index by index', () => {
+    expect(combineSeries([1, 2, 3], [4, 5, 6])).toEqual([5, 7, 9])
+  })
+
+  it('aligns unequal lengths on the tail (most recent points)', () => {
+    expect(combineSeries([1, 2, 3, 4], [10, 20])).toEqual([13, 24])
+    expect(combineSeries([10, 20], [1, 2, 3, 4])).toEqual([13, 24])
+  })
+
+  it('returns [] when either series is empty', () => {
+    expect(combineSeries([], [1, 2])).toEqual([])
+    expect(combineSeries([1, 2], [])).toEqual([])
   })
 })
 

@@ -32,6 +32,19 @@ export function isPercentMetric(metric: MetricKey): boolean {
   return metric === 'cpu' || metric === 'gpu'
 }
 
+// Sum two history series into one, index-aligned by their most recent points
+// (the tail). Backs the combined disk (read+write) and net (rx+tx) sparklines
+// when backfilling from the ring buffers, mirroring how the live path sums the
+// two rates. Length is the shorter of the two; unequal lengths align on the
+// tail so the newest points pair up. Empty input -> [].
+export function combineSeries(a: number[], b: number[]): number[] {
+  const n = Math.min(a.length, b.length)
+  const out: number[] = []
+  for (let i = 0; i < n; i++)
+    out.push(a[a.length - n + i] + b[b.length - n + i])
+  return out
+}
+
 // Truncate every column of a uPlot data matrix [xs, ...ys] to the shortest
 // column length, keeping the most recent points (the tail). Defensive guard for
 // series whose backfilled lengths may differ. Empty input -> [].
