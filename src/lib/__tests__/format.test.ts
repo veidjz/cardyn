@@ -66,6 +66,15 @@ describe('formatBytes', () => {
     expect(formatBytes(8_200_000_000)).toBe('8.2 GB')
   })
 
+  it('scales to TB with one decimal', () => {
+    expect(formatBytes(2_000_000_000_000)).toBe('2.0 TB')
+  })
+
+  it('caps at TB and never renders undefined past the ladder', () => {
+    expect(formatBytes(1e15)).toContain('TB')
+    expect(formatBytes(1e15)).not.toContain('undefined')
+  })
+
   it('promotes a unit when display-rounding would render 1000.0', () => {
     expect(formatBytes(999_999)).toBe('1.0 MB')
     expect(formatBytes(999_950)).toBe('1.0 MB')
@@ -99,6 +108,10 @@ describe('formatBps', () => {
 
   it('appends /s to MB', () => {
     expect(formatBps(2_097_152)).toBe('2.1 MB/s')
+  })
+
+  it('appends /s to TB', () => {
+    expect(formatBps(2_000_000_000_000)).toBe('2.0 TB/s')
   })
 
   it('promotes a unit when display-rounding would render 1000.0', () => {

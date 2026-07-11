@@ -618,4 +618,22 @@ mod tests {
         assert!(cpu.t.is_empty());
         assert!(cpu.v.is_empty());
     }
+
+    #[test]
+    fn histories_round_trip_every_series_in_lockstep() {
+        // `buffer_mut(m)` and `history(m)` are two parallel 8-arm matches that
+        // must stay in lockstep. Push a distinct sentinel into each of the 8
+        // series, then assert `history(m)` reads back exactly that series'
+        // sentinel. A copy-paste swap in either match (e.g. `DiskRead =>
+        // self.disk_write.history()`) is type-correct Rust but fails here.
+        let mut h = Histories::default();
+        for (i, &m) in HistoryMetric::ALL.iter().enumerate() {
+            h.buffer_mut(m).push(i as u64, (i * 100) as f64);
+        }
+        for (i, &m) in HistoryMetric::ALL.iter().enumerate() {
+            let hist = h.history(m);
+            assert_eq!(hist.t, vec![i as u64], "wrong timestamps for {m:?}");
+            assert_eq!(hist.v, vec![(i * 100) as f64], "wrong values for {m:?}");
+        }
+    }
 }
