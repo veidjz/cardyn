@@ -1,12 +1,15 @@
 import { describe, it, expect } from 'vitest'
 import {
   ringFraction,
+  percentOf,
   memSegments,
   sparklineMax,
   sparklinePoints,
   chartSeries,
   alignSeries,
+  combineSeries,
   isPercentMetric,
+  isNewerSample,
   tipPlacement,
   timeTicks,
 } from '../chart'
@@ -79,6 +82,40 @@ describe('alignSeries', () => {
   })
 })
 
+describe('isNewerSample', () => {
+  it('is true for a strictly newer x', () => {
+    expect(isNewerSample([1, 2, 3], 4)).toBe(true)
+  })
+
+  it('is false for an equal x (would duplicate the last point)', () => {
+    expect(isNewerSample([1, 2, 3], 3)).toBe(false)
+  })
+
+  it('is false for an older x', () => {
+    expect(isNewerSample([1, 2, 3], 2)).toBe(false)
+  })
+
+  it('is true for an empty series (nothing to duplicate)', () => {
+    expect(isNewerSample([], 5)).toBe(true)
+  })
+})
+
+describe('combineSeries', () => {
+  it('sums equal-length series index by index', () => {
+    expect(combineSeries([1, 2, 3], [4, 5, 6])).toEqual([5, 7, 9])
+  })
+
+  it('aligns unequal lengths on the tail (most recent points)', () => {
+    expect(combineSeries([1, 2, 3, 4], [10, 20])).toEqual([13, 24])
+    expect(combineSeries([10, 20], [1, 2, 3, 4])).toEqual([13, 24])
+  })
+
+  it('returns [] when either series is empty', () => {
+    expect(combineSeries([], [1, 2])).toEqual([])
+    expect(combineSeries([1, 2], [])).toEqual([])
+  })
+})
+
 describe('ringFraction', () => {
   it('returns 0 for null', () => {
     expect(ringFraction(null, 100)).toBe(0)
@@ -94,6 +131,21 @@ describe('ringFraction', () => {
 
   it('clamps below 0 to 0', () => {
     expect(ringFraction(-5, 100)).toBe(0)
+  })
+})
+
+describe('percentOf', () => {
+  it('returns the percentage of used over total', () => {
+    expect(percentOf(50, 100)).toBe(50)
+  })
+
+  it('returns 0 for a zero used value', () => {
+    expect(percentOf(0, 100)).toBe(0)
+  })
+
+  it('returns null for a zero or negative total', () => {
+    expect(percentOf(5, 0)).toBe(null)
+    expect(percentOf(5, -1)).toBe(null)
   })
 })
 

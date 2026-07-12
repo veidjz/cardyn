@@ -65,6 +65,32 @@ describe('formatBytes', () => {
     expect(formatBytes(1_800_000_000)).toBe('1.8 GB')
     expect(formatBytes(8_200_000_000)).toBe('8.2 GB')
   })
+
+  it('scales to TB with one decimal', () => {
+    expect(formatBytes(2_000_000_000_000)).toBe('2.0 TB')
+  })
+
+  it('caps at TB and never renders undefined past the ladder', () => {
+    expect(formatBytes(1e15)).toContain('TB')
+    expect(formatBytes(1e15)).not.toContain('undefined')
+  })
+
+  it('promotes a unit when display-rounding would render 1000.0', () => {
+    expect(formatBytes(999_999)).toBe('1.0 MB')
+    expect(formatBytes(999_950)).toBe('1.0 MB')
+    expect(formatBytes(999_999_999)).toBe('1.0 GB')
+  })
+
+  it('does not promote just below the rounding boundary', () => {
+    expect(formatBytes(999_949)).toBe('999.9 KB')
+    expect(formatBytes(1_000_000)).toBe('1.0 MB')
+  })
+
+  it('never emits a thousands-grouping comma around a decade top', () => {
+    for (const b of [999_949, 999_950, 999_999, 1_000_000, 999_999_999]) {
+      expect(formatBytes(b)).not.toContain(',')
+    }
+  })
 })
 
 describe('formatBps', () => {
@@ -82,6 +108,15 @@ describe('formatBps', () => {
 
   it('appends /s to MB', () => {
     expect(formatBps(2_097_152)).toBe('2.1 MB/s')
+  })
+
+  it('appends /s to TB', () => {
+    expect(formatBps(2_000_000_000_000)).toBe('2.0 TB/s')
+  })
+
+  it('promotes a unit when display-rounding would render 1000.0', () => {
+    expect(formatBps(999_999_999)).toBe('1.0 GB/s')
+    expect(formatBps(999_999)).toBe('1.0 MB/s')
   })
 })
 

@@ -24,6 +24,13 @@ function scaleBytes(bytes: number): string {
     value /= 1000
     i++
   }
+  // Promote when 1-decimal display-rounding would render 1000.0 (e.g. 999999
+  // -> 1000.0 KB). Keeps every scaled value in [1, 1000) so the unit ladder
+  // stays canonical and no thousands-grouping comma ever appears.
+  if (i < byteUnits.length - 1 && Math.round(value * 10) / 10 >= 1000) {
+    value /= 1000
+    i++
+  }
   return `${byteFmt.format(value)} ${byteUnits[i]}`
 }
 

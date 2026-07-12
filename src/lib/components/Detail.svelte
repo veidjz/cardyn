@@ -7,7 +7,7 @@
     formatPercent,
     formatFreq,
   } from '$lib/format'
-  import { ringFraction, memSegments } from '$lib/chart'
+  import { ringFraction, memSegments, percentOf } from '$lib/chart'
   import Ring from '$lib/components/Ring.svelte'
   import HistoryChart from '$lib/components/HistoryChart.svelte'
   import type { MetricKey } from '$lib/types'
@@ -23,9 +23,7 @@
   const freq = $derived(snap?.cpuFreqMhz ?? null)
 
   // Memory
-  const memPct = $derived(
-    snap && snap.memTotal > 0 ? (snap.memUsed / snap.memTotal) * 100 : null,
-  )
+  const memPct = $derived(snap ? percentOf(snap.memUsed, snap.memTotal) : null)
   const seg = $derived(
     snap
       ? memSegments(
@@ -37,7 +35,7 @@
       : null,
   )
   const swapPct = $derived(
-    snap && snap.swapTotal > 0 ? (snap.swapUsed / snap.swapTotal) * 100 : null,
+    snap ? percentOf(snap.swapUsed, snap.swapTotal) : null,
   )
 
   // GPU
@@ -56,7 +54,7 @@
 
   // Disk
   const diskPct = $derived(
-    snap && snap.diskTotal > 0 ? (snap.diskUsed / snap.diskTotal) * 100 : null,
+    snap ? percentOf(snap.diskUsed, snap.diskTotal) : null,
   )
 
   // Network

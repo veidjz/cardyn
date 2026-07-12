@@ -89,20 +89,21 @@ pub struct MetricsSnapshot {
 
 /// Return the `n` rows with the highest `cpu_pct`, highest first. Pure.
 pub fn top_by_cpu(rows: &[ProcRow], n: usize) -> Vec<ProcRow> {
-    let mut sorted = rows.to_vec();
+    // Sort references and clone only the `n` survivors, so the deep clone (heap
+    // `name` String) never touches the rows that get truncated away.
+    let mut refs: Vec<&ProcRow> = rows.iter().collect();
     // `total_cmp` gives a total order over f32 (NaN-safe), so a tie or a stray
     // NaN reading sorts deterministically instead of panicking.
-    sorted.sort_by(|a, b| b.cpu_pct.total_cmp(&a.cpu_pct));
-    sorted.truncate(n);
-    sorted
+    refs.sort_by(|a, b| b.cpu_pct.total_cmp(&a.cpu_pct));
+    refs.into_iter().take(n).cloned().collect()
 }
 
 /// Return the `n` rows with the highest `mem_bytes`, highest first. Pure.
 pub fn top_by_mem(rows: &[ProcRow], n: usize) -> Vec<ProcRow> {
-    let mut sorted = rows.to_vec();
-    sorted.sort_by_key(|r| std::cmp::Reverse(r.mem_bytes));
-    sorted.truncate(n);
-    sorted
+    // Sort references and clone only the `n` survivors (see `top_by_cpu`).
+    let mut refs: Vec<&ProcRow> = rows.iter().collect();
+    refs.sort_by_key(|r| std::cmp::Reverse(r.mem_bytes));
+    refs.into_iter().take(n).cloned().collect()
 }
 
 /// A history snapshot of one metric series, in the uPlot-friendly parallel
@@ -617,5 +618,23 @@ mod tests {
         let cpu = h.history(HistoryMetric::Cpu);
         assert!(cpu.t.is_empty());
         assert!(cpu.v.is_empty());
+    }
+
+    #[test]
+    fn histories_round_trip_every_series_in_lockstep() {
+        // `buffer_mut(m)` and `history(m)` are two parallel 8-arm matches that
+        // must stay in lockstep. Push a distinct sentinel into each of the 8
+        // series, then assert `history(m)` reads back exactly that series'
+        // sentinel. A copy-paste swap in either match (e.g. `DiskRead =>
+        // self.disk_write.history()`) is type-correct Rust but fails here.
+        let mut h = Histories::default();
+        for (i, &m) in HistoryMetric::ALL.iter().enumerate() {
+            h.buffer_mut(m).push(i as u64, (i * 100) as f64);
+        }
+        for (i, &m) in HistoryMetric::ALL.iter().enumerate() {
+            let hist = h.history(m);
+            assert_eq!(hist.t, vec![i as u64], "wrong timestamps for {m:?}");
+            assert_eq!(hist.v, vec![(i * 100) as f64], "wrong values for {m:?}");
+        }
     }
 }

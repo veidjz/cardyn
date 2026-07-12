@@ -32,6 +32,19 @@ export function isPercentMetric(metric: MetricKey): boolean {
   return metric === 'cpu' || metric === 'gpu'
 }
 
+// Sum two history series into one, index-aligned by their most recent points
+// (the tail). Backs the combined disk (read+write) and net (rx+tx) sparklines
+// when backfilling from the ring buffers, mirroring how the live path sums the
+// two rates. Length is the shorter of the two; unequal lengths align on the
+// tail so the newest points pair up. Empty input -> [].
+export function combineSeries(a: number[], b: number[]): number[] {
+  const n = Math.min(a.length, b.length)
+  const out: number[] = []
+  for (let i = 0; i < n; i++)
+    out.push(a[a.length - n + i] + b[b.length - n + i])
+  return out
+}
+
 // Truncate every column of a uPlot data matrix [xs, ...ys] to the shortest
 // column length, keeping the most recent points (the tail). Defensive guard for
 // series whose backfilled lengths may differ. Empty input -> [].
@@ -39,6 +52,18 @@ export function alignSeries(columns: number[][]): number[][] {
   if (columns.length === 0) return []
   const len = Math.min(...columns.map((c) => c.length))
   return columns.map((c) => c.slice(c.length - len))
+}
+
+// Whether a live sample at epoch-seconds `x` is strictly newer than the last
+// plotted x in `xs`, i.e. safe to append while keeping the x-series strictly
+// increasing. Empty series -> true (nothing to duplicate). Makes the
+// backfill->live join idempotent: right after a chart opens, the get_history
+// backfill can already hold a just-emitted tick (the sampler pushes to the ring
+// buffer before it emits), so the first live event may repeat that x. Skipping a
+// non-newer sample avoids a duplicate/overlapping point regardless of the
+// event/response ordering on the webview side.
+export function isNewerSample(xs: number[], x: number): boolean {
+  return xs.length === 0 || x > xs[xs.length - 1]
 }
 
 // Clean step ladder (seconds) for the live time axis: 15s for the ~60s window
@@ -159,6 +184,12 @@ export function ringFraction(value: number | null, max: number): number {
   return frac
 }
 
+// Percentage (0-100) of `used` over `total`, or null when total <= 0 (unknown
+// denominator -> no false gauge). Backs the mem/disk/swap percent gauges.
+export function percentOf(used: number, total: number): number | null {
+  return total > 0 ? (used / total) * 100 : null
+}
+
 export interface MemSegments {
   used: number
   available: number
@@ -175,13 +206,11 @@ export function memSegments(
   total: number,
 ): MemSegments {
   if (total <= 0) return { used: 0, available: 0, free: 0 }
-  const frac = (v: number) => {
-    const f = v / total
-    if (f < 0) return 0
-    if (f > 1) return 1
-    return f
+  return {
+    used: ringFraction(used, total),
+    available: ringFraction(available, total),
+    free: ringFraction(free, total),
   }
-  return { used: frac(used), available: frac(available), free: frac(free) }
 }
 
 /// Max for an auto-scaling sparkline (throughput): the window max, but never
