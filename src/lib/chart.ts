@@ -194,13 +194,11 @@ export function memSegments(
   total: number,
 ): MemSegments {
   if (total <= 0) return { used: 0, available: 0, free: 0 }
-  const frac = (v: number) => {
-    const f = v / total
-    if (f < 0) return 0
-    if (f > 1) return 1
-    return f
+  return {
+    used: ringFraction(used, total),
+    available: ringFraction(available, total),
+    free: ringFraction(free, total),
   }
-  return { used: frac(used), available: frac(available), free: frac(free) }
 }
 
 /// Max for an auto-scaling sparkline (throughput): the window max, but never
