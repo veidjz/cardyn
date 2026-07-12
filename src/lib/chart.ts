@@ -172,6 +172,12 @@ export function ringFraction(value: number | null, max: number): number {
   return frac
 }
 
+// Percentage (0-100) of `used` over `total`, or null when total <= 0 (unknown
+// denominator -> no false gauge). Backs the mem/disk/swap percent gauges.
+export function percentOf(used: number, total: number): number | null {
+  return total > 0 ? (used / total) * 100 : null
+}
+
 export interface MemSegments {
   used: number
   available: number

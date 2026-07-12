@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   ringFraction,
+  percentOf,
   memSegments,
   sparklineMax,
   sparklinePoints,
@@ -111,6 +112,21 @@ describe('ringFraction', () => {
 
   it('clamps below 0 to 0', () => {
     expect(ringFraction(-5, 100)).toBe(0)
+  })
+})
+
+describe('percentOf', () => {
+  it('returns the percentage of used over total', () => {
+    expect(percentOf(50, 100)).toBe(50)
+  })
+
+  it('returns 0 for a zero used value', () => {
+    expect(percentOf(0, 100)).toBe(0)
+  })
+
+  it('returns null for a zero or negative total', () => {
+    expect(percentOf(5, 0)).toBe(null)
+    expect(percentOf(5, -1)).toBe(null)
   })
 })
 

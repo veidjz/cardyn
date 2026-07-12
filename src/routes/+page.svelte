@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte'
   import { metrics, startMetrics } from '$lib/metrics.svelte'
   import { formatFreq, formatBytes, formatBps } from '$lib/format'
-  import { sparklineMax } from '$lib/chart'
+  import { sparklineMax, percentOf } from '$lib/chart'
   import { metricKeys } from '$lib/metric-meta'
   import Ring from '$lib/components/Ring.svelte'
   import Sparkline from '$lib/components/Sparkline.svelte'
@@ -96,9 +96,7 @@
   const freq = $derived(snap?.cpuFreqMhz ?? null)
 
   // Memory
-  const memPct = $derived(
-    snap && snap.memTotal > 0 ? (snap.memUsed / snap.memTotal) * 100 : null,
-  )
+  const memPct = $derived(snap ? percentOf(snap.memUsed, snap.memTotal) : null)
 
   // GPU
   const gpuUtil = $derived(snap?.gpu.utilization ?? null)
@@ -108,7 +106,7 @@
 
   // Disk
   const diskPct = $derived(
-    snap && snap.diskTotal > 0 ? (snap.diskUsed / snap.diskTotal) * 100 : null,
+    snap ? percentOf(snap.diskUsed, snap.diskTotal) : null,
   )
 
   // Network
