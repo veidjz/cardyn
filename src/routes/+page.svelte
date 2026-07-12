@@ -3,6 +3,7 @@
   import { metrics, startMetrics } from '$lib/metrics.svelte'
   import { formatFreq, formatBytes, formatBps } from '$lib/format'
   import { sparklineMax } from '$lib/chart'
+  import { metricKeys } from '$lib/metric-meta'
   import Ring from '$lib/components/Ring.svelte'
   import Sparkline from '$lib/components/Sparkline.svelte'
   import Detail from '$lib/components/Detail.svelte'
@@ -31,7 +32,6 @@
   // cards (first..last), wrapping at the ends. Up/Down move within the current
   // COLUMN using the live column count, wrapping within that column and never
   // going sideways. Tab-wrap keeps linear focus from falling off either end.
-  const order: MetricKey[] = ['cpu', 'mem', 'gpu', 'disk', 'net']
   let gridEl = $state<HTMLDivElement>()
 
   function columnCount() {
@@ -43,13 +43,13 @@
   }
 
   function focusAt(i: number) {
-    cardEls[order[i]]?.focus()
+    cardEls[metricKeys[i]]?.focus()
   }
   // Cards fill the grid row-major, so card i sits at row floor(i/cols), col
   // i%cols. `colCells` lists the indices sharing its column (top to bottom).
   function colCells(i: number, cols: number) {
     const cells: number[] = []
-    for (let j = i % cols; j < order.length; j += cols) cells.push(j)
+    for (let j = i % cols; j < metricKeys.length; j += cols) cells.push(j)
     return cells
   }
   function step(cells: number[], from: number, delta: number) {
@@ -58,15 +58,15 @@
   }
 
   function onCardKey(e: KeyboardEvent, metric: MetricKey) {
-    const i = order.indexOf(metric)
-    const last = order.length - 1
+    const i = metricKeys.indexOf(metric)
+    const last = metricKeys.length - 1
     const cols = columnCount()
     if (e.key === 'ArrowRight') {
       e.preventDefault()
-      focusAt((i + 1) % order.length)
+      focusAt((i + 1) % metricKeys.length)
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault()
-      focusAt((i - 1 + order.length) % order.length)
+      focusAt((i - 1 + metricKeys.length) % metricKeys.length)
     } else if (e.key === 'ArrowDown') {
       e.preventDefault()
       focusAt(step(colCells(i, cols), i, 1))
