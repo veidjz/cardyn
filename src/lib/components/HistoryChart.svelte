@@ -7,6 +7,7 @@
     chartSeries,
     alignSeries,
     isPercentMetric,
+    isNewerSample,
     tipPlacement,
     timeTicks,
     type TipPlacement,
@@ -333,6 +334,12 @@
         if (buffer.length > WINDOW) buffer.shift()
         return
       }
+      // Idempotent, monotonic backfill->live join: skip a live sample whose x is
+      // not strictly newer than the last plotted x. Right after init() the
+      // get_history backfill can already hold a just-emitted tick (the sampler
+      // pushes to the ring buffer before emitting), so the first live event may
+      // repeat that x; dropping it avoids a duplicate/overlapping point.
+      if (!isNewerSample(data[0], row[0])) return
       appendRow(row)
       u.setData(data as uPlot.AlignedData)
     })

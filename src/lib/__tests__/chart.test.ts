@@ -9,6 +9,7 @@ import {
   alignSeries,
   combineSeries,
   isPercentMetric,
+  isNewerSample,
   tipPlacement,
   timeTicks,
 } from '../chart'
@@ -78,6 +79,24 @@ describe('alignSeries', () => {
 
   it('collapses to empty columns when one column is empty', () => {
     expect(alignSeries([[1, 2], []])).toEqual([[], []])
+  })
+})
+
+describe('isNewerSample', () => {
+  it('is true for a strictly newer x', () => {
+    expect(isNewerSample([1, 2, 3], 4)).toBe(true)
+  })
+
+  it('is false for an equal x (would duplicate the last point)', () => {
+    expect(isNewerSample([1, 2, 3], 3)).toBe(false)
+  })
+
+  it('is false for an older x', () => {
+    expect(isNewerSample([1, 2, 3], 2)).toBe(false)
+  })
+
+  it('is true for an empty series (nothing to duplicate)', () => {
+    expect(isNewerSample([], 5)).toBe(true)
   })
 })
 

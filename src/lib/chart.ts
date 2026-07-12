@@ -54,6 +54,18 @@ export function alignSeries(columns: number[][]): number[][] {
   return columns.map((c) => c.slice(c.length - len))
 }
 
+// Whether a live sample at epoch-seconds `x` is strictly newer than the last
+// plotted x in `xs`, i.e. safe to append while keeping the x-series strictly
+// increasing. Empty series -> true (nothing to duplicate). Makes the
+// backfill->live join idempotent: right after a chart opens, the get_history
+// backfill can already hold a just-emitted tick (the sampler pushes to the ring
+// buffer before it emits), so the first live event may repeat that x. Skipping a
+// non-newer sample avoids a duplicate/overlapping point regardless of the
+// event/response ordering on the webview side.
+export function isNewerSample(xs: number[], x: number): boolean {
+  return xs.length === 0 || x > xs[xs.length - 1]
+}
+
 // Clean step ladder (seconds) for the live time axis: 15s for the ~60s window
 // (~4 ticks), widening for wider/transient windows so the tick count stays
 // capped. Steps are factors of a minute, so ticks land on tidy :00/:15/:30/:45.
